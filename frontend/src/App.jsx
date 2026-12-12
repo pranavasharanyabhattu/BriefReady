@@ -393,7 +393,7 @@ export default function App() {
       if (format === 'docx') {
         blob = await generateDocxExport(payload);
       } else if (format === 'pdf') {
-        blob = generatePdfExport(payload);
+        blob = await generatePdfExport(payload);
       } else if (format === 'txt') {
         blob = generateTextExport(payload);
       } else {
