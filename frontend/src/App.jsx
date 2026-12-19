@@ -13,6 +13,7 @@ import { analyzeWithBackend, analyzeClientReply, fetchSamples, saveBrief as save
 import { extractTextFromFile } from './lib/fileExtractor';
 import Feedback from './components/Feedback';
 import { clearWorkspaceState, loadThemePreference, saveThemePreference } from './lib/storage';
+const VALID_INPUT_MODES = new Set(['pdf', 'docx', 'txt']);
 function isResultsHash() {
   return typeof window !== 'undefined' && window.location.hash === '#/results';
 }
