@@ -18,8 +18,11 @@ The API is available at `http://localhost:8000`. Interactive API documentation i
 ## Data behavior
 
 - `POST /api/analyze` validates request text and returns rule-based findings, brief fields, checklist items, and questions. Request text is not saved.
+- `POST /api/answers` matches a client reply to open decisions and returns the updated review data.
+- `POST /api/briefs` stores a user-saved brief and returns a private random link. `GET`, `PUT`, and `DELETE /api/briefs/{token}` reopen, update, and remove it.
 - Rules and sample requests load from PostgreSQL when available, with built-in seeded rules as a fallback.
-- Feedback is saved to PostgreSQL when `DATABASE_URL` is configured. Without `DATABASE_URL`, feedback is saved to a local SQLite file.
+- Feedback and saved briefs use PostgreSQL when `DATABASE_URL` is configured. Without it, they use local SQLite files.
+- Requests are rate limited in memory per client IP. Limits reset on process restart and are not shared across multiple service instances.
 - `GET /api/health` reports service health and the active rule source.
 
 ## API routes

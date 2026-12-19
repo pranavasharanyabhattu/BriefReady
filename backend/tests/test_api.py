@@ -47,3 +47,33 @@ def test_feedback_saves_to_local_sqlite_without_database(monkeypatch):
     finally:
         if os.path.exists(path):
             os.remove(path)
+
+
+def test_saved_brief_create_read_update_delete(monkeypatch, tmp_path):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("BRIEFREADY_DATA_DB", str(tmp_path / "saved.sqlite3"))
+    payload = {"brief": {"project": "Website"}, "checklist": [], "questions": []}
+    created = client.post("/api/briefs", json={"payload": payload})
+    assert created.status_code == 200
+    token = created.json()["token"]
+    assert len(token) >= 40
+    assert client.get(f"/api/briefs/{token}").json() == payload
+    updated = {"brief": {"project": "Updated"}}
+    assert client.put(f"/api/briefs/{token}", json={"payload": updated}).status_code == 200
+    assert client.get(f"/api/briefs/{token}").json() == updated
+    assert client.delete(f"/api/briefs/{token}").status_code == 200
+    assert client.get(f"/api/briefs/{token}").status_code == 404
+
+
+def test_client_reply_updates_matching_open_fields_without_changing_request():
+    response = client.post("/api/answers", json={"original": "Build a website for a local bakery.", "reply": "The budget is $2,000 and deadline is June 12."})
+    assert response.status_code == 200
+    assert response.json()["original"].startswith("Build a website")
+    assert "Client response" not in response.json()["original"]
+    assert any(finding.get("answer") and "budget" in finding["decision"] for finding in response.json()["findings"])
+    assert any(finding.get("answer") and "deadline" in finding["decision"] for finding in response.json()["findings"])
+    assert next(field for field in response.json()["brief"] if field["key"] == "budget")["status"] == "confirmed"
+
+
+def test_brief_rate_and_bad_token_validation():
+    assert client.get("/api/briefs/bad-token").status_code == 404

@@ -19,6 +19,13 @@ export async function analyzeWithBackend(text) {
       text
     })
   });
+  return normalizeAnalysis(response);
+}
+export async function analyzeClientReply(original, reply) {
+  const response = await fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ original, reply }) });
+  return normalizeAnalysis(response);
+}
+async function normalizeAnalysis(response) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The analysis service could not complete this request. Please try again.');
   const findings = data.findings.map(item => ({
@@ -57,4 +64,30 @@ export async function analyzeWithBackend(text) {
       text: q.text
     }))
   };
+}
+
+export async function saveBrief(payload) {
+  const response = await fetch('/api/briefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload }) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || 'Brief could not be saved.');
+  return data.token;
+}
+
+export async function loadBrief(token) {
+  const response = await fetch(`/api/briefs/${encodeURIComponent(token)}`);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || 'Saved brief could not be loaded.');
+  return data;
+}
+
+export async function updateBrief(token, payload) {
+  const response = await fetch(`/api/briefs/${encodeURIComponent(token)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload }) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || 'Brief could not be updated.');
+}
+
+export async function deleteBrief(token) {
+  const response = await fetch(`/api/briefs/${encodeURIComponent(token)}`, { method: 'DELETE' });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || 'Brief could not be deleted.');
 }

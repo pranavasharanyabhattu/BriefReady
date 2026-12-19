@@ -83,7 +83,32 @@ def test_harmless_phrases_are_not_flagged():
 def test_negated_feature_is_not_confirmed():
     r = analyze("Build a website with a contact form. No login needed.", RULES)
     assert not any("login" in x for x in titles(r, "confirmed"))
-    assert any("login" in x for x in titles(r, "unclear"))
+    assert any("login" in x for x in titles(r, "excluded"))
+
+
+def test_conflicting_budgets_remain_unresolved():
+    r = analyze("Build a website for $500 and also budget $2,000.", RULES)
+    assert r["counts"]["unclear"] > 0
+    assert any("Conflicting budgets" in f["title"] for f in labels(r, "unclear"))
+    assert next(x for x in r["brief"] if x["key"] == "budget")["status"] == "tbc"
+
+
+def test_excluded_deliverable_is_not_counted_as_included():
+    r = analyze("I need a website, but no logo.", RULES)
+    assert any("logo" in f["title"].lower() for f in labels(r, "excluded"))
+    assert not any("logo" in f["title"].lower() for f in labels(r, "confirmed"))
+
+
+def test_conflicting_deadlines_remain_unresolved():
+    r = analyze("Build a website by May 12 and deliver by June 8.", RULES)
+    assert any("Conflicting deadlines" in f["title"] for f in labels(r, "unclear"))
+    assert next(x for x in r["brief"] if x["key"] == "deadline")["status"] == "tbc"
+
+
+def test_simple_project_with_many_features_triggers_scope_question():
+    r = analyze("Build a simple website with login, payment, search, and booking.", RULES)
+    assert any("simplicity" in f["title"].lower() for f in labels(r, "unclear"))
+    assert next(x for x in r["brief"] if x["key"] == "features")["status"] == "tbc"
 
 
 def test_hedged_deliverable_is_unclear():

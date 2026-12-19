@@ -2071,6 +2071,12 @@
   border-color: var(--status-missing-border);
 }
 
+.status-badge--excluded {
+  background: #f2f3f5;
+  color: #555b66;
+  border-color: #d7dbe1;
+}
+
 .review-toolbar {
   display: flex;
   flex-direction: column;
@@ -2182,6 +2188,10 @@
 
 .finding-card--status-missing {
   border-left-color: var(--status-missing-accent);
+}
+
+.finding-card--status-excluded {
+  border-left-color: #737b89;
 }
 
 .finding-card--interactive {
@@ -3160,3 +3170,4 @@
 .feedback-label { display: block; font-weight: 600; margin: 12px 0 6px; }
 .feedback-card textarea { width: 100%; resize: vertical; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--bg-surface-solid); }
 .feedback-thanks { display: flex; align-items: center; gap: 8px; color: var(--status-confirmed-text); font-weight: 600; }
+.saved-brief-panel{margin:12px 0;padding:18px 22px;display:grid;gap:12px}.saved-brief-panel p{margin:0;overflow-wrap:anywhere}.saved-brief-panel form{display:grid;gap:10px;max-width:760px}.saved-brief-panel textarea{width:100%;resize:vertical;border:1px solid var(--border-color,#d8deea);border-radius:10px;padding:12px;font:inherit;background:var(--surface,#fff);color:inherit}.saved-brief-panel label{font-weight:650}.saved-brief-panel [role=alert]{color:#b42318}.stat-tile--excluded{border-color:#d6d9e0;color:#565c69}

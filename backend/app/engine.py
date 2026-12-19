@@ -176,14 +176,18 @@ def analyze(text, rules=None):
         seen.add(canon)
         s, e = m.start(), m.end()
         hedged = bool(HEDGE_BEFORE.search(text[max(0, s - 25):s])) or bool(HEDGE_AFTER.match(text[e:e + 20]))
+        denied = bool(NEGATION_BEFORE.search(text[max(0, s - 50):s]))
         spans.claim(s, e, "deliverable")
-        if hedged:
+        if denied:
+            add("excluded", "deliverable", f"Excluded deliverable: {canon}", s, e,
+                "The request explicitly rules this out.", excluded=True)
+        elif hedged:
             add("unclear", "deliverable", f"Deliverable: {canon} (not certain)", s, e,
                 "The wording suggests the client is not sure about this.", decision="deliverable",
                 question=f"Do you want a {canon} as part of this project, or is it optional?")
         else:
             add("confirmed", "deliverable", f"Deliverable: {canon}", s, e)
-        deliverables.append((canon, kind, not hedged))
+        deliverables.append((canon, kind, not hedged and not denied))
 
     budget_confirmed = []
     for pat in BUDGET_PATTERNS:
@@ -204,6 +208,26 @@ def analyze(text, rules=None):
                 spans.claim(s, e, "date")
                 add("confirmed", "deadline", f"Deadline: {text[s:e].strip()}", s, e)
                 dates.append(text[s:e].strip())
+
+    def resolve_conflicts(values, category, decision, heading, question):
+        distinct = list(dict.fromkeys(values))
+        if len(distinct) < 2:
+            return values
+        quotes = []
+        for finding in raw:
+            if finding["category"] == category and finding["label"] == "confirmed":
+                finding["label"] = "unclear"
+                finding["reason"] = "The request gives more than one value for this decision."
+                finding["decision"] = decision
+                finding["conflict"] = True
+                quotes.append(finding["quote"])
+        add("unclear", category, heading, None, None,
+            "The request gives conflicting values; none is treated as agreed.",
+            decision=decision, conflict=True, question=question, conflict_quotes=quotes)
+        return []
+
+    dates = resolve_conflicts(dates, "deadline", "deadline", "Conflicting deadlines", "Which deadline should we use?")
+    budget_confirmed = resolve_conflicts(budget_confirmed, "budget", "budget", "Conflicting budgets", "Which budget should we use?")
 
     pages_q, revisions_q, other_q = [], [], []
     for m in QUANTITY.finditer(text):
@@ -241,11 +265,24 @@ def analyze(text, rules=None):
         seen_f.add(canon)
         spans.claim(s, e, "feature")
         if NEGATION_BEFORE.search(text[max(0, s - 40):s]):
-            add("unclear", "features", f"Feature: {canon} (may be excluded)", s, e,
-                "The wording may mean the client does NOT want this. Please check.", decision="features", negated=True)
+            add("excluded", "features", f"Excluded feature: {canon}", s, e,
+                "The request explicitly rules this out.", decision="features", excluded=True)
         else:
             features.append(canon)
             add("confirmed", "features", f"Feature: {canon}", s, e)
+
+    scope_words = list(re.finditer(r"\b(?:simple|basic|very\s+simple|keep\s+it\s+simple)\b", text, re.I))
+    if len(set(features)) >= 3 and scope_words:
+        for finding in raw:
+            if finding["category"] == "features" and finding["label"] == "confirmed":
+                finding["label"] = "unclear"
+                finding["reason"] = "The request describes the project as simple while listing several features. Confirm which features are essential."
+                finding["decision"] = "features"
+                finding["conflict"] = True
+        add("unclear", "features", "Scope may conflict with the requested simplicity", scope_words[0].start(), scope_words[0].end(),
+            "The request calls for a simple project but lists several features.", decision="features", conflict=True,
+            question="Which listed features are essential for the first version?")
+        features = []
 
     platforms = []
     seen_p = set()
@@ -513,5 +550,6 @@ def analyze(text, rules=None):
     checklist = [c for c in checklist if not (c["text"].lower() in seen_c or seen_c.add(c["text"].lower()))]
 
     counts = {l: sum(1 for f in findings if f["label"] == l) for l in ("confirmed", "unclear", "missing")}
+    counts["excluded"] = sum(1 for f in findings if f["label"] == "excluded")
     return {"original": text, "findings": findings, "brief": brief, "checklist": checklist,
             "questions": questions, "counts": counts}

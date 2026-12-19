@@ -9,7 +9,7 @@ import Toast from './components/Toast';
 import Footer from './components/Footer';
 import { SAMPLE_REQUESTS } from './data/samples';
 import { validateRequestInput } from './lib/analyzer';
-import { analyzeWithBackend, fetchSamples } from './lib/backendApi';
+import { analyzeWithBackend, analyzeClientReply, fetchSamples, saveBrief as saveBriefRequest, loadBrief, updateBrief as updateBriefRequest, deleteBrief as deleteBriefRequest } from './lib/backendApi';
 import { extractTextFromFile } from './lib/fileExtractor';
 import Feedback from './components/Feedback';
 import { clearWorkspaceState, loadThemePreference, saveThemePreference } from './lib/storage';
@@ -36,24 +36,49 @@ export default function App() {
   const [liveStatus, setLiveStatus] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [toast, setToast] = useState(null);
+  const [savedToken, setSavedToken] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [replying, setReplying] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [hoveredFindingId, setHoveredFindingId] = useState(null);
   const [pulsedFindingId, setPulsedFindingId] = useState(null);
   const isAnalyzingRef = useRef(false);
   const analyzeTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
   const pulseTimerRef = useRef(null);
+  const savedUrl = savedToken ? `${window.location.origin}/#/saved/${savedToken}` : '';
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     saveThemePreference(theme);
   }, [theme]);
   useEffect(() => {
-    clearWorkspaceState();
     fetchSamples().then(items => {
       if (items.length) setSamples(items);
     }).catch(() => {});
   }, []);
   useEffect(() => {
+    const restoreSaved = async token => {
+      try {
+        const payload = await loadBrief(token);
+        setAnalysis(payload.analysis);
+        setBrief(payload.brief);
+        setChecklist(payload.checklist || []);
+        setQuestions(payload.questions || []);
+        setSavedToken(token);
+        setCurrentPage('results');
+        window.history.replaceState(null, '', `#/saved/${token}`);
+      } catch (error) {
+        setSaveError(error.message);
+        window.history.replaceState(null, '', '#/');
+        setCurrentPage('input');
+      }
+    };
     const handleRouteSync = () => {
+      const savedMatch = window.location.hash.match(/^#\/saved\/([A-Za-z0-9_-]{40,50})$/);
+      if (savedMatch) {
+        restoreSaved(savedMatch[1]);
+        return;
+      }
       if (isResultsHash()) {
         if (analysis && brief) {
           setCurrentPage('results');
@@ -65,6 +90,7 @@ export default function App() {
         setCurrentPage('input');
       }
     };
+    handleRouteSync();
     window.addEventListener('hashchange', handleRouteSync);
     window.addEventListener('popstate', handleRouteSync);
     return () => {
@@ -165,6 +191,8 @@ export default function App() {
         return;
       }
       setAnalysis(result);
+      setSavedToken(null);
+      setSaveError('');
       setBrief({
         ...result.generatedBrief
       });
@@ -415,6 +443,61 @@ export default function App() {
       };
     }
   };
+  const briefPayload = () => ({ analysis, brief, checklist, questions });
+  const handleSaveBrief = async () => {
+    if (!analysis || !brief || saving) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      if (savedToken) await updateBriefRequest(savedToken, briefPayload());
+      else {
+        const token = await saveBriefRequest(briefPayload());
+        setSavedToken(token);
+        window.history.replaceState(null, '', `#/saved/${token}`);
+      }
+      showToast('Brief saved. Keep its private link.', 'success');
+    } catch (error) {
+      setSaveError(error.message);
+      showToast(error.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const handleClientReply = async reply => {
+    if (!analysis || replying) return;
+    setReplying(true);
+    try {
+      const result = await analyzeClientReply(analysis.originalText, reply);
+      if (!result.ok) throw new Error(result.error?.message || 'The reply could not be processed.');
+      setAnalysis(result);
+      setBrief(result.generatedBrief);
+      setChecklist(result.generatedChecklist);
+      setQuestions(result.generatedQuestions);
+      showToast('Brief updated from the client reply. Review the matched details.', 'success');
+    } catch (error) {
+      setSaveError(error.message);
+      showToast(error.message, 'error');
+    } finally {
+      setReplying(false);
+    }
+  };
+  const handleDeleteSavedBrief = async () => {
+    if (!savedToken || !window.confirm('Permanently delete this saved brief? This cannot be undone.')) return;
+    try {
+      await deleteBriefRequest(savedToken);
+      setSavedToken(null);
+      setAnalysis(null);
+      setBrief(null);
+      setChecklist([]);
+      setQuestions([]);
+      setCurrentPage('input');
+      window.history.replaceState(null, '', '#/');
+      showToast('Saved brief deleted', 'success');
+    } catch (error) {
+      setSaveError(error.message);
+      showToast(error.message, 'error');
+    }
+  };
   const showResultsPage = currentPage === 'results' && Boolean(analysis && brief);
   return <div className="app-shell">
       <div className="hero-backdrop" aria-hidden="true" />
@@ -428,7 +511,7 @@ export default function App() {
             {liveStatus}
           </div>
 
-          {!showResultsPage ? <AnalyzePage rawInput={rawInput} inputMode={inputMode} uploadedFile={uploadedFile} isExtracting={isExtracting} extractError={extractError} isAnalyzing={isAnalyzing} errorMessage={errorMessage} activeSampleId={activeSampleId} samples={samples} hasExistingResults={Boolean(analysis && brief)} onChangeMode={handleChangeInputMode} onChangeInput={handleInputChange} onFileSelected={handleFileSelected} onRemoveFile={handleRemoveFile} onDismissExtractError={() => setExtractError('')} onDismissError={() => setErrorMessage('')} onAnalyze={() => runAnalysis(rawInput)} onClear={handleClear} onSelectSample={handleSelectSample} onViewExistingResults={() => navigateToPage('results')} /> : <ResultsPage analysis={analysis} brief={brief} isBriefModified={isBriefModified} checklist={checklist} questions={questions} uploadedFile={uploadedFile} activeSampleLabel={activeSampleLabel} activeStep={activeStep} onChangeStep={setActiveStep} reviewFilter={reviewFilter} hoveredFindingId={hoveredFindingId} pulsedFindingId={pulsedFindingId} onBackToAnalyze={() => navigateToPage('input')} onChangeReviewFilter={setReviewFilter} onSelectStatus={handleSelectFindingStatus} onSelectFinding={triggerPulse} onHoverFinding={setHoveredFindingId} onChangeBriefField={handleBriefFieldChange} onResetBrief={handleResetBrief} onCopyBrief={handleCopyBrief} onDownloadBrief={handleDownloadBrief} onToggleChecklistItem={handleToggleChecklistItem} onEditChecklistItem={handleEditChecklistItem} onDeleteChecklistItem={handleDeleteChecklistItem} onAddChecklistItem={handleAddChecklistItem} onCopyChecklist={handleCopyChecklist} onEditQuestion={handleEditQuestion} onDeleteQuestion={handleDeleteQuestion} onMoveQuestion={handleMoveQuestion} onCopyQuestion={handleCopyOneQuestion} onCopyAllQuestions={handleCopyAllQuestions} onExportAnalysis={handleExportAnalysis} />}
+      {!showResultsPage ? <AnalyzePage rawInput={rawInput} inputMode={inputMode} uploadedFile={uploadedFile} isExtracting={isExtracting} extractError={extractError} isAnalyzing={isAnalyzing} errorMessage={errorMessage} activeSampleId={activeSampleId} samples={samples} hasExistingResults={Boolean(analysis && brief)} onChangeMode={handleChangeInputMode} onChangeInput={handleInputChange} onFileSelected={handleFileSelected} onRemoveFile={handleRemoveFile} onDismissExtractError={() => setExtractError('')} onDismissError={() => setErrorMessage('')} onAnalyze={() => runAnalysis(rawInput)} onClear={handleClear} onSelectSample={handleSelectSample} onViewExistingResults={() => navigateToPage('results')} /> : <ResultsPage analysis={analysis} brief={brief} isBriefModified={isBriefModified} checklist={checklist} questions={questions} uploadedFile={uploadedFile} activeSampleLabel={activeSampleLabel} activeStep={activeStep} onChangeStep={setActiveStep} reviewFilter={reviewFilter} hoveredFindingId={hoveredFindingId} pulsedFindingId={pulsedFindingId} onBackToAnalyze={() => navigateToPage('input')} onChangeReviewFilter={setReviewFilter} onSelectStatus={handleSelectFindingStatus} onSelectFinding={triggerPulse} onHoverFinding={setHoveredFindingId} onChangeBriefField={handleBriefFieldChange} onResetBrief={handleResetBrief} onCopyBrief={handleCopyBrief} onDownloadBrief={handleDownloadBrief} onToggleChecklistItem={handleToggleChecklistItem} onEditChecklistItem={handleEditChecklistItem} onDeleteChecklistItem={handleDeleteChecklistItem} onAddChecklistItem={handleAddChecklistItem} onCopyChecklist={handleCopyChecklist} onEditQuestion={handleEditQuestion} onDeleteQuestion={handleDeleteQuestion} onMoveQuestion={handleMoveQuestion} onCopyQuestion={handleCopyOneQuestion} onCopyAllQuestions={handleCopyAllQuestions} onExportAnalysis={handleExportAnalysis} onSaveBrief={handleSaveBrief} onDeleteBrief={handleDeleteSavedBrief} onClientReply={handleClientReply} savedUrl={savedUrl} isSaving={saving} isReplying={replying} saveError={saveError} />}
         </div>
       </main>
 

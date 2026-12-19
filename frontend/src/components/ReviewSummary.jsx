@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, AlertTriangle, HelpCircle } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, HelpCircle, Ban } from 'lucide-react';
 export default function ReviewSummary({
   counts,
   onSelectStatus
@@ -19,6 +19,11 @@ export default function ReviewSummary({
     label: 'Missing',
     count: counts.missing,
     Icon: HelpCircle
+  }, {
+    key: 'excluded',
+    label: 'Excluded',
+    count: counts.excluded || 0,
+    Icon: Ban
   }];
   return <section className="glass-card summary-strip" aria-label="Request review summary">
       <div className="review-summary-info">

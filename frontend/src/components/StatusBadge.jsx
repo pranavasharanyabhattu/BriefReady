@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, AlertTriangle, HelpCircle } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, HelpCircle, Ban } from 'lucide-react';
 const STATUS_META = {
   confirmed: {
     label: 'Confirmed',
@@ -12,6 +12,10 @@ const STATUS_META = {
   missing: {
     label: 'Missing',
     Icon: HelpCircle
+  },
+  excluded: {
+    label: 'Excluded',
+    Icon: Ban
   }
 };
 export default function StatusBadge({

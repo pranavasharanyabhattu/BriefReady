@@ -13,6 +13,9 @@ const FILTERS = [{
 }, {
   key: 'missing',
   label: 'Missing'
+}, {
+  key: 'excluded',
+  label: 'Excluded'
 }];
 export default function ReviewTab({
   findings,
@@ -95,10 +98,11 @@ export default function ReviewTab({
               <div className="finding-list">
                 {group.items.map((item, idx) => {
             const hasQuote = Boolean(item.quote);
+            const canLocate = hasQuote && Number.isInteger(item.start);
             const isActive = activeFindingId === item.id;
             const isPulsing = pulsedFindingId === item.id;
             const handleKeyDown = e => {
-              if (hasQuote && (e.key === 'Enter' || e.key === ' ')) {
+              if (canLocate && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
                 onSelectFinding(item.id);
               }
@@ -107,11 +111,11 @@ export default function ReviewTab({
               if (el) cardRefs.current[item.id] = el;
             }} style={{
               animationDelay: `${Math.min(idx * 40, 220)}ms`
-            }} className={`finding-card finding-card--status-${item.status} ${hasQuote ? 'finding-card--interactive' : ''} ${isActive ? 'finding-card--active' : ''} ${isPulsing ? 'finding-card--pulse' : ''}`} tabIndex={hasQuote ? 0 : undefined} onClick={hasQuote ? () => onSelectFinding(item.id) : undefined} onKeyDown={hasQuote ? handleKeyDown : undefined} onMouseEnter={hasQuote ? () => onHoverFinding(item.id) : undefined} onMouseLeave={hasQuote ? () => onHoverFinding(null) : undefined}>
+            }} className={`finding-card finding-card--status-${item.status} ${canLocate ? 'finding-card--interactive' : ''} ${isActive ? 'finding-card--active' : ''} ${isPulsing ? 'finding-card--pulse' : ''}`} tabIndex={canLocate ? 0 : undefined} onClick={canLocate ? () => onSelectFinding(item.id) : undefined} onKeyDown={canLocate ? handleKeyDown : undefined} onMouseEnter={canLocate ? () => onHoverFinding(item.id) : undefined} onMouseLeave={canLocate ? () => onHoverFinding(null) : undefined}>
                       <div className="finding-top">
                         <span className="finding-label">{item.label}</span>
                         <div className="finding-top-right">
-                          {hasQuote && <span className="finding-jump-hint">
+                          {canLocate && <span className="finding-jump-hint">
                               <span>Locate</span>
                               <ArrowUpRight size={12} aria-hidden="true" />
                             </span>}

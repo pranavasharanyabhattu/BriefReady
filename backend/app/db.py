@@ -1,6 +1,9 @@
 import os
 import sqlite3
 import time
+import hashlib
+import json
+import secrets
 import psycopg
 from . import seed
 
@@ -31,6 +34,12 @@ create table if not exists feedback (
     rating int not null check (rating between 1 and 5),
     comment text not null default '',
     created_at timestamptz not null default now()
+);
+create table if not exists saved_briefs (
+    token_hash text primary key,
+    payload jsonb not null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
 );
 """
 
@@ -136,5 +145,104 @@ def save_feedback(rating, comment):
         with conn, conn.cursor() as cur:
             cur.execute("insert into feedback (rating, comment) values (%s, %s)", (rating, comment))
         return True
+    finally:
+        conn.close()
+
+
+def _local_db_path():
+    return os.environ.get("BRIEFREADY_DATA_DB", os.path.join(os.path.dirname(os.path.dirname(__file__)), "briefready.sqlite3"))
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def save_brief(payload):
+    token = secrets.token_urlsafe(32)
+    digest = _token_hash(token)
+    encoded = json.dumps(payload, ensure_ascii=False)
+    if os.environ.get("DATABASE_URL"):
+        conn = _connect()
+        if conn is None:
+            raise RuntimeError("Database unavailable")
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("insert into saved_briefs (token_hash, payload) values (%s, %s::jsonb)", (digest, encoded))
+        finally:
+            conn.close()
+    else:
+        conn = sqlite3.connect(_local_db_path(), timeout=5)
+        try:
+            with conn:
+                conn.execute("create table if not exists saved_briefs (token_hash text primary key, payload text not null, created_at text not null default current_timestamp, updated_at text not null default current_timestamp)")
+                conn.execute("insert into saved_briefs (token_hash, payload) values (?, ?)", (digest, encoded))
+        finally:
+            conn.close()
+    return token
+
+
+def get_brief(token):
+    digest = _token_hash(token)
+    if os.environ.get("DATABASE_URL"):
+        conn = _connect()
+        if conn is None:
+            raise RuntimeError("Database unavailable")
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("select payload from saved_briefs where token_hash = %s", (digest,))
+                row = cur.fetchone()
+                return row[0] if row else None
+        finally:
+            conn.close()
+    conn = sqlite3.connect(_local_db_path(), timeout=5)
+    try:
+        conn.execute("create table if not exists saved_briefs (token_hash text primary key, payload text not null, created_at text not null default current_timestamp, updated_at text not null default current_timestamp)")
+        row = conn.execute("select payload from saved_briefs where token_hash = ?", (digest,)).fetchone()
+        return json.loads(row[0]) if row else None
+    finally:
+        conn.close()
+
+
+def update_brief(token, payload):
+    digest = _token_hash(token)
+    encoded = json.dumps(payload, ensure_ascii=False)
+    if os.environ.get("DATABASE_URL"):
+        conn = _connect()
+        if conn is None:
+            raise RuntimeError("Database unavailable")
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("update saved_briefs set payload = %s::jsonb, updated_at = now() where token_hash = %s", (encoded, digest))
+                return cur.rowcount > 0
+        finally:
+            conn.close()
+    conn = sqlite3.connect(_local_db_path(), timeout=5)
+    try:
+        conn.execute("create table if not exists saved_briefs (token_hash text primary key, payload text not null, created_at text not null default current_timestamp, updated_at text not null default current_timestamp)")
+        with conn:
+            cur = conn.execute("update saved_briefs set payload = ?, updated_at = current_timestamp where token_hash = ?", (encoded, digest))
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def delete_brief(token):
+    digest = _token_hash(token)
+    if os.environ.get("DATABASE_URL"):
+        conn = _connect()
+        if conn is None:
+            raise RuntimeError("Database unavailable")
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("delete from saved_briefs where token_hash = %s", (digest,))
+                return cur.rowcount > 0
+        finally:
+            conn.close()
+    conn = sqlite3.connect(_local_db_path(), timeout=5)
+    try:
+        conn.execute("create table if not exists saved_briefs (token_hash text primary key, payload text not null, created_at text not null default current_timestamp, updated_at text not null default current_timestamp)")
+        with conn:
+            cur = conn.execute("delete from saved_briefs where token_hash = ?", (digest,))
+        return cur.rowcount > 0
     finally:
         conn.close()

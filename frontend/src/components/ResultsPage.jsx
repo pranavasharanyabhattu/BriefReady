@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, FileText, MessageSquareQuote, Sparkles } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, FileText, MessageSquareQuote, Sparkles, Save, MessageCircleReply } from 'lucide-react';
 import ReviewSummary from './ReviewSummary';
 import OriginalRequestPanel from './OriginalRequestPanel';
 import WorkspaceSections from './WorkspaceSections';
@@ -35,9 +35,12 @@ export default function ResultsPage({
   onMoveQuestion,
   onCopyQuestion,
   onCopyAllQuestions,
-  onExportAnalysis
+  onExportAnalysis,
+  onSaveBrief, onClientReply, onDeleteBrief, savedUrl, isSaving, isReplying, saveError
 }) {
   const [showOriginal, setShowOriginal] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [showReply, setShowReply] = useState(false);
   const sourceLabel = uploadedFile ? `${uploadedFile.name} (${uploadedFile.formattedSize})` : activeSampleLabel ? `Sample: ${activeSampleLabel}` : `${analysis.originalText.length.toLocaleString()} characters pasted`;
   const highlightCount = analysis.segments.filter(s => s.type === 'mark').length;
   useEffect(() => {
@@ -96,8 +99,21 @@ export default function ResultsPage({
             <span className="toggle-badge">{highlightCount}</span>
             {showOriginal ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
           </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onSaveBrief} disabled={isSaving}><Save size={14} />{isSaving ? 'Saving…' : savedUrl ? 'Save changes' : 'Save brief'}</button>
+          {savedUrl && <button type="button" className="btn btn-ghost btn-sm" onClick={onDeleteBrief}>Delete saved brief</button>}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowReply(v => !v)}><MessageCircleReply size={14} />Client reply</button>
         </div>
       </div>
+
+      {(savedUrl || saveError || showReply) && <section className="glass-card saved-brief-panel" aria-label="Brief saving and client answers">
+        {savedUrl && <p>Private brief link: <a href={savedUrl}>{savedUrl}</a> <button type="button" className="btn btn-ghost btn-xs" onClick={() => navigator.clipboard?.writeText(savedUrl)}>Copy link</button></p>}
+        {saveError && <p role="alert">{saveError}</p>}
+        {showReply && <form onSubmit={event => { event.preventDefault(); onClientReply(replyText); }}>
+          <label htmlFor="client-reply">Paste the client's reply</label>
+          <textarea id="client-reply" value={replyText} onChange={event => setReplyText(event.target.value)} maxLength={6000} rows={4} placeholder="Paste the client's answer to your questions" />
+          <button type="submit" className="btn btn-primary btn-sm" disabled={isReplying || !replyText.trim()}>{isReplying ? 'Updating brief…' : 'Update brief from reply'}</button>
+        </form>}
+      </section>}
 
       <ReviewSummary counts={analysis.counts} onSelectStatus={handleStatusTileSelect} />
 
