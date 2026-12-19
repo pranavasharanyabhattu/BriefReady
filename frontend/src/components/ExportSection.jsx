@@ -69,7 +69,7 @@ export default function ExportSection({
           </h3>
           <p className="export-section-subtitle">
             Download your complete report with the original request, findings,
-            edited Brief, Checklist progress, and Questions — generated 100% in
+            edited Brief, Checklist progress, and Questions — created in
             your browser.
           </p>
         </div>

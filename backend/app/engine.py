@@ -61,6 +61,7 @@ RESP_PATTERNS = [
 TRIM_WORDS = {"by", "before", "in", "within", "on", "for", "and", "until", "till", "from", "or"}
 
 NEGATION_BEFORE = re.compile(r"\b(?:no|not|without|never|exclude|excluding|except|don'?t(?:\s+need|\s+want)?|do\s+not\s+(?:need|want)|doesn'?t|skip)\b[^.,;!?\n]*$", re.I)
+QUALIFIER_BEFORE = re.compile(r"(?:no\s+more\s+than|not\s+more\s+than|at\s+most|up\s+to|maximum\s+of|max\.?|around|about|approximately|roughly|at\s+least|minimum\s+of|nearly|almost)\s+$", re.I)
 HEDGE_BEFORE = re.compile(r"(?:something\s+like|some\s+kind\s+of|some\s+sort\s+of|sort\s+of|kind\s+of|like\s+a|like\s+an|(?:maybe|perhaps|possibly)(?:\s+\w+){0,2})\s*$", re.I)
 HEDGE_AFTER = re.compile(r"^\s*(?:or\s+something|or\s+so|or\s+similar)", re.I)
 
@@ -232,13 +233,25 @@ def analyze(text, rules=None):
     budget_confirmed = resolve_conflicts(budget_confirmed, "budget", "budget", "Conflicting budgets", "Which budget should we use?")
 
     pages_q, revisions_q, other_q = [], [], []
+    limited = set()
     for m in QUANTITY.finditer(text):
         s, e = m.start(), m.end()
         if not spans.free(s, e, ignore=("deliverable",)):
             continue
         noun = m.group(2).lower()
-        spans.claim(s, e, "quantity")
         phrase = m.group(0)
+        key = "pages" if noun.startswith(PAGE_GROUP) else "revisions" if noun.startswith(REVISION_GROUP) else "quantity"
+        pre = text[max(0, s - 20):s]
+        qual = QUALIFIER_BEFORE.search(pre)
+        if qual:
+            qs = s - (len(pre) - qual.start())
+            spans.claim(qs, e, "quantity")
+            limited.add(key)
+            add("unclear", key, f"Amount is a limit or estimate: {text[qs:e]}", qs, e,
+                "A limit or estimate is not an exact number.", decision=key,
+                question=f"Is it exactly {phrase}, or is that a maximum or an estimate?")
+            continue
+        spans.claim(s, e, "quantity")
         if noun.startswith(PAGE_GROUP):
             pages_q.append(phrase)
             add("confirmed", "pages", f"Amount: {phrase}", s, e)
@@ -298,8 +311,12 @@ def analyze(text, rules=None):
         if spans.free(s, e, ignore=("deliverable",)):
             seen_p.add(m.group(0).lower())
             spans.claim(s, e, "tech")
-            platforms.append(m.group(0))
-            add("confirmed", "platform", f"Platform: {m.group(0)}", s, e)
+            if NEGATION_BEFORE.search(text[max(0, s - 40):s]):
+                add("excluded", "platform", f"Excluded platform: {m.group(0)}", s, e,
+                    "The request explicitly rules this out.", decision="platform", excluded=True)
+            else:
+                platforms.append(m.group(0))
+                add("confirmed", "platform", f"Platform: {m.group(0)}", s, e)
 
     refs = []
     for pat in REFERENCE:
@@ -415,11 +432,11 @@ def analyze(text, rules=None):
         if key == "pages":
             if pages_q or len(page_names) >= 2:
                 return "confirmed"
-            return "unclear" if unclear_by_cat.get("size") else "missing"
+            return "unclear" if (unclear_by_cat.get("size") or "pages" in limited) else "missing"
         if key == "quantity":
             if pages_q or other_q:
                 return "confirmed"
-            return "unclear" if unclear_by_cat.get("size") else "missing"
+            return "unclear" if (unclear_by_cat.get("size") or "quantity" in limited) else "missing"
         if key == "features":
             if features:
                 return "confirmed"
@@ -449,7 +466,9 @@ def analyze(text, rules=None):
         if key == "platform":
             return "confirmed" if platforms else "missing"
         if key == "revisions":
-            return "confirmed" if revisions_q else "missing"
+            if revisions_q:
+                return "confirmed"
+            return "unclear" if "revisions" in limited else "missing"
         if key == "hosting":
             return "confirmed" if hosting else "missing"
         return "missing"
@@ -496,13 +515,17 @@ def analyze(text, rules=None):
         if not keep:
             continue
         first = keep[0]
-        quotes = ", ".join(f"\"{f['quote']}\"" for f in keep[:3])
+        quotes = ", ".join(f"\"{f['quote']}\"" for f in keep[:3] if f["quote"])
+        conflict = next((f for f in keep if f.get("conflict_quotes")), None)
         q = first.get("question") or dec_by_key.get(dk, {}).get("question") or "Can you clarify this?"
         if len(keep) > 1 and dk in dec_by_key and not any(f.get("negated") for f in keep) and first["category"] != "scope":
             q = dec_by_key[dk]["question"]
         if first.get("negated"):
             q = f"Do you want {first['quote']} included or not?"
-        if first["quote"].lower() not in q.lower():
+        if conflict:
+            listed = ", ".join(f"\"{v}\"" for v in conflict["conflict_quotes"][:4])
+            q = f"The request gives different values ({listed}). {conflict['question']}"
+        elif first["quote"] and first["quote"].lower() not in q.lower() and quotes:
             q = f"You wrote {quotes}. {q}"
         pr = dec_by_key[dk]["priority"] if dk in dec_by_key else (1 if first["category"] in ("scope", "time", "budget") else 2)
         questions.append({"text": q, "priority": _prio(pr), "decision": dk, "rank": (pr, order.get(dk, 99))})

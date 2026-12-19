@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from . import db
-from .engine import analyze, DATE_PATTERNS, BUDGET_PATTERNS, QUANTITY
+from .engine import analyze
+from .answers import match_answers
 
 MAX_CHARS = 6000
 MAX_SAVED_BYTES = 400000
@@ -58,20 +59,15 @@ class FeedbackIn(BaseModel):
     comment: str = Field(default="", max_length=1000)
 
 
-class BriefIn(BaseModel):
-    payload: dict
+class OpenQuestion(BaseModel):
+    id: str = Field(max_length=40)
+    decision: str | None = Field(default=None, max_length=40)
+    text: str = Field(default="", max_length=800)
 
 
 class AnswersIn(BaseModel):
-    original: str = Field(min_length=5, max_length=MAX_CHARS)
     reply: str = Field(min_length=1, max_length=MAX_CHARS)
-
-    @field_validator("original")
-    @classmethod
-    def original_not_blank(cls, v):
-        if len(v.strip()) < 5:
-            raise ValueError("The original request is too short to update.")
-        return v
+    questions: list[OpenQuestion] = Field(default_factory=list, max_length=40)
 
     @field_validator("reply")
     @classmethod
@@ -79,6 +75,19 @@ class AnswersIn(BaseModel):
         if not v.strip():
             raise ValueError("Paste the client's answer first.")
         return v
+
+
+class BriefPayload(BaseModel):
+    model_config = {"extra": "forbid"}
+    analysis: dict
+    brief: dict
+    checklist: list = Field(default_factory=list, max_length=300)
+    questions: list = Field(default_factory=list, max_length=60)
+    unmatched: list = Field(default_factory=list, max_length=60)
+
+
+class BriefIn(BaseModel):
+    payload: BriefPayload
 
 
 @app.get("/api/health")
@@ -96,68 +105,7 @@ def analyze_request(body: AnalyzeIn, request: Request):
 @app.post("/api/answers")
 def analyze_answers(body: AnswersIn, request: Request):
     _rate_limit(request, "answers", 20)
-    result = analyze(body.original, db.load_rules())
-    sentences = [part.strip() for part in re.split(r"[\n.!?;]+", body.reply) if part.strip()]
-    numbered = {}
-    for line in body.reply.splitlines():
-        match = re.match(r"\s*(\d+)\s*[.)]\s*(.+)", line)
-        if match:
-            numbered[int(match.group(1))] = match.group(2).strip()
-    matched = {}
-    stop = {"what", "which", "please", "could", "would", "should", "your", "you", "the", "for", "this", "that", "have", "need", "want", "confirm", "clarify", "project", "client", "much", "many", "does", "will", "can", "and", "from", "with", "about", "into", "them", "their", "our", "are", "is", "it"}
-    semantic = {
-        "budget": {"budget", "price", "cost", "rupees", "inr", "usd", "dollar", "dollars"},
-        "deadline": {"deadline", "date", "deliver", "delivery", "days", "weeks", "months", "tomorrow", "today"},
-        "pages": {"pages", "screens", "sections", "slides"},
-        "quantity": {"quantity", "number", "amount", "products", "posts", "videos", "users", "languages"},
-        "features": {"feature", "features", "function", "functions", "include", "included", "exclude", "login", "payment", "search", "booking", "form"},
-        "content": {"content", "copy", "text", "photos", "images", "logo", "provide", "create"},
-        "reference": {"style", "reference", "design", "inspired", "colors", "colours"},
-        "done": {"acceptance", "success", "complete", "finished", "approved"},
-        "hosting": {"hosting", "domain", "maintenance", "server", "deployment"},
-        "audience": {"audience", "customers", "students", "users", "visitors", "patients"},
-        "platform": {"platform", "technology", "tech", "wordpress", "react", "python", "android", "ios"},
-        "revisions": {"revision", "revisions", "round", "rounds", "changes", "edits"},
-        "deliverable": {"website", "websites", "app", "application", "logo", "poster", "brochure", "video", "design"},
-    }
-    for question_index, question in enumerate(result["questions"], 1):
-        key = question.get("decision")
-        if not key:
-            continue
-        numbered_answer = numbered.get(question_index)
-        if numbered_answer and not re.search(r"\b(?:maybe|perhaps|not sure|undecided|haven't decided|have not decided|to be confirmed|not yet)\b", numbered_answer, re.I):
-            matched[key] = numbered_answer
-            continue
-        q_words = {w.lower() for w in re.findall(r"[a-zA-Z]{3,}", question["text"])} - stop
-        accepted = semantic.get(key, set()) | q_words
-        for sentence in sentences:
-            words = {w.lower() for w in re.findall(r"[a-zA-Z]{3,}", sentence)}
-            if re.search(r"\b(?:maybe|perhaps|not sure|undecided|haven't decided|have not decided|to be confirmed|not yet)\b", sentence, re.I):
-                continue
-            inferred = (key == "deadline" and any(pattern.search(sentence) for pattern in DATE_PATTERNS)) or \
-                (key == "budget" and (any(pattern.search(sentence) for pattern in BUDGET_PATTERNS) or re.search(r"[$₹€£]\s?\d|\d[\d,.]*\s?(?:rupees|inr|usd)", sentence, re.I))) or \
-                (key in ("pages", "quantity", "revisions") and bool(QUANTITY.search(sentence)))
-            if accepted & words or inferred:
-                matched[key] = sentence
-                break
-    brief_names = {"deliverable": "project", "pages": "scope", "quantity": "scope", "features": "features", "deadline": "deadline", "budget": "budget", "content": "content", "reference": "reference", "done": "done", "hosting": "hosting", "audience": "audience", "platform": "platform", "revisions": "revisions"}
-    for key, quote in matched.items():
-        field_key = brief_names.get(key)
-        field = next((item for item in result["brief"] if item["key"] == field_key), None)
-        if field:
-            prior = "" if field["value"] == "To be confirmed" else field["value"]
-            field["value"] = "; ".join(value for value in (prior, f"Client confirmed: {quote}") if value)
-            field["status"] = "confirmed"
-            field["note"] = "Updated from the client's reply."
-        result["findings"] = [item for item in result["findings"] if item.get("decision") != key]
-        result["findings"].append({"id": "", "label": "confirmed", "category": key, "title": f"Client answer: {key}", "start": None, "end": None, "quote": quote, "reason": "Matched to an open decision from the client's reply.", "decision": key, "answer": True})
-        result["questions"] = [item for item in result["questions"] if item.get("decision") != key]
-        result["checklist"] = [item for item in result["checklist"] if not (item["kind"] == "tbc" and key in item["text"].lower())]
-        result["checklist"].append({"text": f"Client confirmed: {quote}", "kind": "confirmed"})
-    for index, finding in enumerate(result["findings"], 1):
-        finding["id"] = f"f{index}"
-    result["counts"] = {label: sum(item["label"] == label for item in result["findings"]) for label in ("confirmed", "unclear", "missing", "excluded")}
-    return result
+    return match_answers(body.reply, [q.model_dump() for q in body.questions], db.load_rules())
 
 
 @app.post("/api/briefs")
@@ -167,7 +115,7 @@ def create_brief(body: BriefIn, request: Request):
     if len(encoded.encode("utf-8")) > MAX_SAVED_BYTES:
         raise HTTPException(status_code=413, detail="This brief is too large to save.")
     try:
-        token = db.save_brief(body.payload)
+        token = db.save_brief(body.payload.model_dump())
         return {"token": token}
     except Exception:
         raise HTTPException(status_code=503, detail="Brief could not be saved. Check the database and try again.")
@@ -195,7 +143,7 @@ def update_saved_brief(token: str, body: BriefIn, request: Request):
     if len(body.model_dump_json().encode("utf-8")) > MAX_SAVED_BYTES:
         raise HTTPException(status_code=413, detail="This brief is too large to save.")
     try:
-        if not db.update_brief(token, body.payload):
+        if not db.update_brief(token, body.payload.model_dump()):
             raise HTTPException(status_code=404, detail="Saved brief not found.")
     except HTTPException:
         raise

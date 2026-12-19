@@ -24,14 +24,14 @@ export default function Navbar({
           </span>
           <span className="brand-name">BriefReady</span>
           <span className="brand-badge">
-            {currentPage === 'results' ? 'Analysis Results' : 'Client-Side Scope Analyzer'}
+            {currentPage === 'results' ? 'Analysis Results' : 'Project brief review'}
           </span>
         </a>
 
         <div className="navbar-actions">
-          <div className="privacy-pill" title="No server, no API calls">
+          <div className="privacy-pill" title="Request text is analysed on the server and is not stored unless you save the brief">
             <ShieldCheck size={14} aria-hidden="true" />
-            <span>100% browser-only</span>
+            <span>Text not stored</span>
           </div>
           <button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
             {theme === 'dark' ? <>

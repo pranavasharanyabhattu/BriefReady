@@ -98,7 +98,7 @@ export default function FileDropzone({
                   Extracting text in your browser...
                 </strong>
                 <span className="dropzone-subtitle">
-                  Reading document contents locally without uploading anywhere.
+                  The file is read in your browser and is not uploaded. Only its text is sent for analysis.
                 </span>
               </div>
             </div> : <>

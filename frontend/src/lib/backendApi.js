@@ -21,9 +21,17 @@ export async function analyzeWithBackend(text) {
   });
   return normalizeAnalysis(response);
 }
-export async function analyzeClientReply(original, reply) {
-  const response = await fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ original, reply }) });
-  return normalizeAnalysis(response);
+export async function analyzeClientReply(reply, questions) {
+  const response = await fetch('/api/answers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reply, questions: questions.map(q => ({ id: String(q.id), decision: q.decision || null, text: q.text || '' })) })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(response.status === 422 ? 'Paste the client reply first (up to 6000 characters).' : typeof data.detail === 'string' ? data.detail : 'The reply could not be processed. Please try again.');
+  }
+  return data;
 }
 async function normalizeAnalysis(response) {
   const data = await response.json().catch(() => ({}));
@@ -59,6 +67,7 @@ async function normalizeAnalysis(response) {
     generatedQuestions: data.questions.map((q, i) => ({
       id: q.id || `q-${i + 1}`,
       priority: q.priority === 'high' ? 'High' : q.priority === 'low' ? 'Low' : 'Medium',
+      decision: q.decision || null,
       topic: 'Clarify project scope',
       reason: 'Client decision',
       text: q.text

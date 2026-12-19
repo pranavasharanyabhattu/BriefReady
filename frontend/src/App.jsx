@@ -40,6 +40,8 @@ export default function App() {
   const [savedToken, setSavedToken] = useState(null);
   const [saving, setSaving] = useState(false);
   const [replying, setReplying] = useState(false);
+  const [unmatched, setUnmatched] = useState([]);
+  const [lastApplied, setLastApplied] = useState([]);
   const [saveError, setSaveError] = useState('');
   const [hoveredFindingId, setHoveredFindingId] = useState(null);
   const [pulsedFindingId, setPulsedFindingId] = useState(null);
@@ -65,6 +67,8 @@ export default function App() {
         setBrief(payload.brief);
         setChecklist(payload.checklist || []);
         setQuestions(payload.questions || []);
+        setUnmatched(payload.unmatched || []);
+        setLastApplied([]);
         setSavedToken(token);
         setCurrentPage('results');
         window.history.replaceState(null, '', `#/saved/${token}`);
@@ -194,6 +198,8 @@ export default function App() {
       setAnalysis(result);
       setSavedToken(null);
       setSaveError('');
+      setUnmatched([]);
+      setLastApplied([]);
       setBrief({
         ...result.generatedBrief
       });
@@ -444,7 +450,7 @@ export default function App() {
       };
     }
   };
-  const briefPayload = () => ({ analysis, brief, checklist, questions });
+  const briefPayload = () => ({ analysis, brief, checklist, questions, unmatched });
   const handleSaveBrief = async () => {
     if (!analysis || !brief || saving) return;
     setSaving(true);
@@ -464,24 +470,77 @@ export default function App() {
       setSaving(false);
     }
   };
+  const BRIEF_FIELD_FOR = {
+    deliverable: 'project', pages: 'scope', quantity: 'scope', features: 'features', deadline: 'deadline', budget: 'budget',
+    content: 'content', reference: 'reference', done: 'done', hosting: 'hosting', audience: 'audience', platform: 'platform', revisions: 'revisions'
+  };
+  const withAnswer = (current, value) => {
+    const existing = (current || '').trim();
+    if (!existing || existing === 'To be confirmed') return value;
+    return existing.includes(value) ? existing : `${existing}; ${value}`;
+  };
   const handleClientReply = async reply => {
-    if (!analysis || replying) return;
+    if (!analysis || replying) return false;
     setReplying(true);
+    setSaveError('');
     try {
-      const result = await analyzeClientReply(analysis.originalText, reply);
-      if (!result.ok) throw new Error(result.error?.message || 'The reply could not be processed.');
-      setAnalysis(result);
-      setBrief(result.generatedBrief);
-      setChecklist(result.generatedChecklist);
-      setQuestions(result.generatedQuestions);
-      showToast('Brief updated from the client reply. Review the matched details.', 'success');
+      const result = await analyzeClientReply(reply, questions);
+      const applied = result.applied || [];
+      const left = result.unmatched || [];
+      if (applied.length) {
+        const decisions = new Set(applied.map(item => item.decision));
+        setBrief(prev => {
+          const next = { ...prev };
+          applied.forEach(item => {
+            const key = BRIEF_FIELD_FOR[item.decision];
+            if (key) next[key] = withAnswer(next[key], item.value);
+          });
+          return next;
+        });
+        setAnalysis(prev => {
+          const generatedBrief = { ...prev.generatedBrief };
+          applied.forEach(item => {
+            const key = BRIEF_FIELD_FOR[item.decision];
+            if (key) generatedBrief[key] = withAnswer(generatedBrief[key], item.value);
+          });
+          const kept = prev.findings.filter(f => !(f.status === 'missing' && decisions.has(f.ruleKey)));
+          const added = applied.map((item, i) => ({
+            id: `answer-${Date.now()}-${i}`,
+            status: 'confirmed',
+            category: item.label,
+            label: `Client answer: ${item.label}`,
+            quote: item.evidence,
+            start: null,
+            end: null,
+            note: `From the client's reply: ${item.value}`,
+            ruleKey: item.decision
+          }));
+          const findings = [...kept, ...added];
+          const counts = { confirmed: 0, unclear: 0, missing: 0, excluded: 0 };
+          findings.forEach(f => { if (counts[f.status] !== undefined) counts[f.status] += 1; });
+          return { ...prev, findings, generatedBrief, counts: { ...counts, all: findings.length } };
+        });
+        setQuestions(prev => prev.filter(q => !decisions.has(q.decision)));
+        setChecklist(prev => {
+          const labels = applied.map(item => item.label);
+          const kept = prev.filter(item => !(item.unresolved && labels.some(label => item.text.startsWith(`${label}:`))));
+          const added = applied.map((item, i) => ({ id: `chk-answer-${Date.now()}-${i}`, text: `${item.label}: ${item.value}`, checked: false, unresolved: false }));
+          return [...kept, ...added];
+        });
+      }
+      setLastApplied(applied);
+      if (left.length) setUnmatched(prev => [...prev, ...left.map((item, i) => ({ id: `un-${Date.now()}-${i}`, ...item }))]);
+      showToast(applied.length ? `Updated ${applied.length} item${applied.length > 1 ? 's' : ''} from the reply.${left.length ? ` ${left.length} need your review.` : ''}` : 'No answer could be matched. See the list below.', applied.length ? 'success' : 'info');
+      return true;
     } catch (error) {
       setSaveError(error.message);
       showToast(error.message, 'error');
+      return false;
     } finally {
       setReplying(false);
     }
   };
+  const handleDismissUnmatched = id => setUnmatched(prev => prev.filter(item => item.id !== id));
   const handleDeleteSavedBrief = async () => {
     if (!savedToken || !window.confirm('Permanently delete this saved brief? This cannot be undone.')) return;
     try {
@@ -491,6 +550,8 @@ export default function App() {
       setBrief(null);
       setChecklist([]);
       setQuestions([]);
+      setUnmatched([]);
+      setLastApplied([]);
       setCurrentPage('input');
       window.history.replaceState(null, '', '#/');
       showToast('Saved brief deleted', 'success');
@@ -512,7 +573,7 @@ export default function App() {
             {liveStatus}
           </div>
 
-      {!showResultsPage ? <AnalyzePage rawInput={rawInput} inputMode={inputMode} uploadedFile={uploadedFile} isExtracting={isExtracting} extractError={extractError} isAnalyzing={isAnalyzing} errorMessage={errorMessage} activeSampleId={activeSampleId} samples={samples} hasExistingResults={Boolean(analysis && brief)} onChangeMode={handleChangeInputMode} onChangeInput={handleInputChange} onFileSelected={handleFileSelected} onRemoveFile={handleRemoveFile} onDismissExtractError={() => setExtractError('')} onDismissError={() => setErrorMessage('')} onAnalyze={() => runAnalysis(rawInput)} onClear={handleClear} onSelectSample={handleSelectSample} onViewExistingResults={() => navigateToPage('results')} /> : <ResultsPage analysis={analysis} brief={brief} isBriefModified={isBriefModified} checklist={checklist} questions={questions} uploadedFile={uploadedFile} activeSampleLabel={activeSampleLabel} activeStep={activeStep} onChangeStep={setActiveStep} reviewFilter={reviewFilter} hoveredFindingId={hoveredFindingId} pulsedFindingId={pulsedFindingId} onBackToAnalyze={() => navigateToPage('input')} onChangeReviewFilter={setReviewFilter} onSelectStatus={handleSelectFindingStatus} onSelectFinding={triggerPulse} onHoverFinding={setHoveredFindingId} onChangeBriefField={handleBriefFieldChange} onResetBrief={handleResetBrief} onCopyBrief={handleCopyBrief} onDownloadBrief={handleDownloadBrief} onToggleChecklistItem={handleToggleChecklistItem} onEditChecklistItem={handleEditChecklistItem} onDeleteChecklistItem={handleDeleteChecklistItem} onAddChecklistItem={handleAddChecklistItem} onCopyChecklist={handleCopyChecklist} onEditQuestion={handleEditQuestion} onDeleteQuestion={handleDeleteQuestion} onMoveQuestion={handleMoveQuestion} onCopyQuestion={handleCopyOneQuestion} onCopyAllQuestions={handleCopyAllQuestions} onExportAnalysis={handleExportAnalysis} onSaveBrief={handleSaveBrief} onDeleteBrief={handleDeleteSavedBrief} onClientReply={handleClientReply} savedUrl={savedUrl} isSaving={saving} isReplying={replying} saveError={saveError} />}
+      {!showResultsPage ? <AnalyzePage rawInput={rawInput} inputMode={inputMode} uploadedFile={uploadedFile} isExtracting={isExtracting} extractError={extractError} isAnalyzing={isAnalyzing} errorMessage={errorMessage} activeSampleId={activeSampleId} samples={samples} hasExistingResults={Boolean(analysis && brief)} onChangeMode={handleChangeInputMode} onChangeInput={handleInputChange} onFileSelected={handleFileSelected} onRemoveFile={handleRemoveFile} onDismissExtractError={() => setExtractError('')} onDismissError={() => setErrorMessage('')} onAnalyze={() => runAnalysis(rawInput)} onClear={handleClear} onSelectSample={handleSelectSample} onViewExistingResults={() => navigateToPage('results')} /> : <ResultsPage analysis={analysis} brief={brief} isBriefModified={isBriefModified} checklist={checklist} questions={questions} uploadedFile={uploadedFile} activeSampleLabel={activeSampleLabel} activeStep={activeStep} onChangeStep={setActiveStep} reviewFilter={reviewFilter} hoveredFindingId={hoveredFindingId} pulsedFindingId={pulsedFindingId} onBackToAnalyze={() => navigateToPage('input')} onChangeReviewFilter={setReviewFilter} onSelectStatus={handleSelectFindingStatus} onSelectFinding={triggerPulse} onHoverFinding={setHoveredFindingId} onChangeBriefField={handleBriefFieldChange} onResetBrief={handleResetBrief} onCopyBrief={handleCopyBrief} onDownloadBrief={handleDownloadBrief} onToggleChecklistItem={handleToggleChecklistItem} onEditChecklistItem={handleEditChecklistItem} onDeleteChecklistItem={handleDeleteChecklistItem} onAddChecklistItem={handleAddChecklistItem} onCopyChecklist={handleCopyChecklist} onEditQuestion={handleEditQuestion} onDeleteQuestion={handleDeleteQuestion} onMoveQuestion={handleMoveQuestion} onCopyQuestion={handleCopyOneQuestion} onCopyAllQuestions={handleCopyAllQuestions} onExportAnalysis={handleExportAnalysis} onSaveBrief={handleSaveBrief} onDeleteBrief={handleDeleteSavedBrief} onClientReply={handleClientReply} unmatched={unmatched} lastApplied={lastApplied} onDismissUnmatched={handleDismissUnmatched} savedUrl={savedUrl} isSaving={saving} isReplying={replying} saveError={saveError} />}
         </div>
       </main>
 

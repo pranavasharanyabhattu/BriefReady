@@ -36,7 +36,7 @@ export default function ResultsPage({
   onCopyQuestion,
   onCopyAllQuestions,
   onExportAnalysis,
-  onSaveBrief, onClientReply, onDeleteBrief, savedUrl, isSaving, isReplying, saveError
+  onSaveBrief, onClientReply, onDeleteBrief, savedUrl, isSaving, isReplying, saveError, unmatched = [], lastApplied = [], onDismissUnmatched
 }) {
   const [showOriginal, setShowOriginal] = useState(false);
   const [replyText, setReplyText] = useState('');
@@ -105,10 +105,22 @@ export default function ResultsPage({
         </div>
       </div>
 
-      {(savedUrl || saveError || showReply) && <section className="glass-card saved-brief-panel" aria-label="Brief saving and client answers">
+      {(savedUrl || saveError || showReply || unmatched.length > 0) && <section className="glass-card saved-brief-panel" aria-label="Brief saving and client answers">
         {savedUrl && <p>Private brief link: <a href={savedUrl}>{savedUrl}</a> <button type="button" className="btn btn-ghost btn-xs" onClick={() => navigator.clipboard?.writeText(savedUrl)}>Copy link</button></p>}
         {saveError && <p role="alert">{saveError}</p>}
-        {showReply && <form onSubmit={event => { event.preventDefault(); onClientReply(replyText); }}>
+        {lastApplied.length > 0 && <div className="reply-summary" role="status">
+          <strong>Updated from the client's reply</strong>
+          <ul>{lastApplied.map(item => <li key={item.decision}>{item.label}: {item.value}</li>)}</ul>
+        </div>}
+        {unmatched.length > 0 && <div className="reply-unmatched" aria-label="Answers to review">
+          <strong>Answers that need your review ({unmatched.length})</strong>
+          <ul>{unmatched.map(item => <li key={item.id}>
+            <span className="reply-unmatched-text">“{item.text}”</span>
+            <span className="reply-unmatched-reason">{item.reason}</span>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => onDismissUnmatched(item.id)}>Dismiss</button>
+          </li>)}</ul>
+        </div>}
+        {showReply && <form onSubmit={async event => { event.preventDefault(); if (await onClientReply(replyText)) setReplyText(''); }}>
           <label htmlFor="client-reply">Paste the client's reply</label>
           <textarea id="client-reply" value={replyText} onChange={event => setReplyText(event.target.value)} maxLength={6000} rows={4} placeholder="Paste the client's answer to your questions" />
           <button type="submit" className="btn btn-primary btn-sm" disabled={isReplying || !replyText.trim()}>{isReplying ? 'Updating brief…' : 'Update brief from reply'}</button>

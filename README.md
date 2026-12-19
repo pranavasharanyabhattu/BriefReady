@@ -67,13 +67,13 @@ The Vite build output goes to `backend/app/static`. Commit both the frontend sou
 | --- | --- | --- |
 | GET | `/api/health` | Reports service health and the source of the loaded rules. |
 | POST | `/api/analyze` | Analyzes request text and returns findings, brief fields, checklist items, and questions. |
-| POST | `/api/answers` | Matches a client reply against open decisions and returns updated brief data. |
+| POST | `/api/answers` | Body `{ reply, questions }`. Matches the client's reply to the open questions and returns `applied` answers (with the reply's wording as evidence) and `unmatched` answers for the user to review. |
 | POST | `/api/briefs` | Saves a brief and returns its private random link token. |
 | GET/PUT/DELETE | `/api/briefs/{token}` | Reopens, updates, or deletes a saved brief. |
 | GET | `/api/samples` | Returns sample requests. |
 | POST | `/api/feedback` | Saves a 1–5 rating and optional comment. |
 
-Analysis requests must contain between 5 and 6,000 non-whitespace characters. Feedback comments are limited to 1,000 characters. Saved briefs are limited to 400 KB per record. API requests have in-memory per-IP rate limits; these reset when the process restarts and are not shared across multiple instances.
+Analysis requests must contain between 5 and 6,000 non-whitespace characters. Feedback comments are limited to 1,000 characters. Saved briefs are limited to 400 KB per record. Saved briefs must contain exactly `analysis`, `brief`, `checklist`, `questions` and `unmatched`, with bounded list sizes. API requests have in-memory per-IP rate limits; these reset when the process restarts and are not shared across multiple instances. On Render the `FORWARDED_ALLOW_IPS=*` environment variable is required so the limits apply to each visitor's own IP and not to the shared proxy address.
 
 ## Tests
 
@@ -82,36 +82,3 @@ From the backend directory, install pytest if needed with `pip install pytest`, 
 ```powershell
 pytest
 ```
-
-The Round 3 submission PDF is at `output/pdf/BriefReady_Round_3_Submission.pdf`. To rebuild it after editing the submission details, install PyMuPDF with `pip install pymupdf` and run `python tools/build_submission_pdf.py` from the repository root.
-
-## Current limitations
-
-- The analysis rules are designed for English and may miss unusual phrasing; users should review the results.
-- Uploads are limited to 10 MB. Scanned PDFs containing only images are not OCR processed.
-- Rules are English-focused and deterministic. Client replies are matched by decision terms, recognizable dates and amounts, and should be reviewed by the user.
-- Dates are extracted from text but are not checked for feasibility.
-- Private links are bearer links: there are no user accounts, ownership recovery, or password protection. Anyone with the URL can access that brief.
-
-## Round 3 improvements delivered
-
-1. Excluded items and conflict review: explicit exclusions are separated, conflicting budgets and dates remain unresolved, and a simple project with several features triggers a scope question.
-2. Client answer tracking: pasted replies are matched to open decision categories and quoted in updated findings and brief fields. Review matches before relying on them.
-3. Save, reopen, update, and delete: briefs are stored in PostgreSQL (or local SQLite for development) behind an unguessable private link; records store only a hash of the link token.
-
-## Testing details
-
-- Backend: `pytest -q` — 31 tests passed, including validation, rule behavior, conflict/exclusion checks, reply matching, and saved brief CRUD.
-- Frontend: `npm run build` — production build completed successfully and generated the static assets served by FastAPI.
-- API main journey was exercised with FastAPI's test client. Browser-based end-to-end interaction was not verified in the development environment; test the deployed or local browser flow before judging.
-
-## Roadmap
-
-- Before submission: commit and deploy this tested revision, then manually verify the deployed browser flows for analysis, saving, reopening by link, editing, exports, and deletion. The local browser test was blocked by the development environment's loopback access policy.
-- Later: add authenticated ownership and recovery, richer reply matching with user-confirmed field mapping, OCR for scanned documents, and feasibility checks for dates and budgets.
-- Keep the rules catalog testable with regression examples before expanding supported language coverage.
-
-## Team contributions
-
-- Pranava Sharanya Bhattu: backend and database work, including the FastAPI API, Python analysis rules, PostgreSQL schema and seed data, validation, tests, and deployment configuration.
-- Kommu Santosh Kumar: frontend and research work, including the React interface, styling, document upload and export flows, research, and user testing.

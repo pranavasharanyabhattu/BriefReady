@@ -180,3 +180,26 @@ def test_a_question_is_not_a_responsibility():
 def test_scope_limits_without_detail_are_unclear():
     r = analyze("Build an app. Nothing too crazy, just the basics.", RULES)
     assert "nothing too crazy" in [f["quote"].lower() for f in labels(r, "unclear")]
+
+
+def test_conflicting_deadlines_and_budgets_give_one_clear_question_each():
+    r = analyze("We need a website by 5 May. Actually by 20 June is fine. Budget is Rs. 10,000, maybe Rs. 25,000.", RULES)
+    assert "Deadline" not in titles(r, "missing") and "Budget" not in titles(r, "missing")
+    assert not any("without an amount" in x for x in titles(r, "unclear"))
+    qs = [q["text"] for q in r["questions"]]
+    assert any("by 5 May" in q and "by 20 June" in q and "Which deadline" in q for q in qs)
+    assert any("Rs. 10,000" in q and "Rs. 25,000" in q and "Which budget" in q for q in qs)
+    assert not any('""' in q for q in qs)
+
+
+def test_platform_the_client_rejects_is_excluded():
+    r = analyze("Need a website. Don't use WordPress.", RULES)
+    assert "Excluded platform: WordPress" in titles(r, "excluded")
+    assert not any(x.startswith("Platform") for x in titles(r, "confirmed"))
+
+
+def test_limits_and_estimates_are_not_exact_amounts():
+    r = analyze("Need a website with no more than 5 pages.", RULES)
+    assert not any(x.startswith("Amount: 5") for x in titles(r, "confirmed"))
+    assert any("limit or estimate" in x for x in titles(r, "unclear"))
+    assert any("maximum or an estimate" in q["text"] for q in r["questions"])
