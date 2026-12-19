@@ -190,6 +190,7 @@ def analyze(text, rules=None):
         deliverables.append((canon, kind, not hedged and not denied))
 
     budget_confirmed = []
+    budget_values_found = []
     for pat in BUDGET_PATTERNS:
         for m in pat.finditer(text):
             s, e = m.start(), m.end()
@@ -197,6 +198,7 @@ def analyze(text, rules=None):
                 spans.claim(s, e, "budget")
                 add("confirmed", "budget", f"Budget: {m.group(0).strip()}", s, e)
                 budget_confirmed.append(m.group(0).strip())
+                budget_values_found.append((s, e))
 
     dates = []
     for pat in DATE_PATTERNS:
@@ -272,7 +274,10 @@ def analyze(text, rules=None):
             add("confirmed", "features", f"Feature: {canon}", s, e)
 
     scope_words = list(re.finditer(r"\b(?:simple|basic|very\s+simple|keep\s+it\s+simple)\b", text, re.I))
-    if len(set(features)) >= 3 and scope_words:
+    scope_conflict = len(set(features)) >= 3 and bool(scope_words)
+    if scope_conflict:
+        scope_spans = {(word.start(), word.end()) for word in scope_words}
+        raw = [finding for finding in raw if not (finding["category"] == "style" and finding.get("vague") and (finding["start"], finding["end"]) in scope_spans)]
         for finding in raw:
             if finding["category"] == "features" and finding["label"] == "confirmed":
                 finding["label"] = "unclear"
@@ -356,6 +361,8 @@ def analyze(text, rules=None):
         for m in vague_re.finditer(text):
             s, e = m.start(), m.end()
             word = m.group(1).lower()
+            if scope_conflict and any((s, e) == (scope.start(), scope.end()) for scope in scope_words):
+                continue
             if word in SKIP_AFTER and re.match(r"^\W*(\w+)", text[e:e + 20]) and \
                     re.match(r"^\W*(\w+)", text[e:e + 20]).group(1).lower() in SKIP_AFTER[word]:
                 continue
@@ -369,14 +376,18 @@ def analyze(text, rules=None):
                 question=t["question"], vague=True)
 
     budget_word = None
-    if not budget_confirmed:
-        for m in BUDGET_WORD.finditer(text):
-            if spans.free(m.start(), m.end()):
-                spans.claim(m.start(), m.end(), "budgetword")
-                add("unclear", "budget", "Budget mentioned without an amount", m.start(), m.end(),
-                    "A budget is mentioned but no amount is given.", question="What is your budget for this project?", vague=True)
-                budget_word = True
-                break
+    for m in BUDGET_WORD.finditer(text):
+        boundaries = [match.end() for match in re.finditer(r"(?<!Rs)[.!?;]\s*|\n", text[:m.start()], re.I)]
+        clause_start = boundaries[-1] if boundaries else 0
+        next_boundary = re.search(r"(?<!Rs)[.!?;]\s*|\n", text[m.end():], re.I)
+        clause_end = m.end() + next_boundary.start() if next_boundary else len(text)
+        has_amount_in_clause = any(clause_start <= start and end <= clause_end for start, end in budget_values_found)
+        if not has_amount_in_clause and spans.free(m.start(), m.end()):
+            spans.claim(m.start(), m.end(), "budgetword")
+            add("unclear", "budget", "Budget mentioned without an amount", m.start(), m.end(),
+                "A budget is mentioned but no amount is given.", question="What is your budget for this project?", vague=True)
+            budget_word = True
+            break
 
     has_digital = any(k == "digital" for _, k, _ in deliverables)
     has_other = any(k == "other" for _, k, _ in deliverables)
@@ -416,7 +427,7 @@ def analyze(text, rules=None):
         if key == "deadline":
             if dates:
                 return "confirmed"
-            return "unclear" if unclear_by_cat.get("time") else "missing"
+            return "unclear" if (unclear_by_cat.get("time") or unclear_by_cat.get("deadline")) else "missing"
         if key == "budget":
             if budget_confirmed:
                 return "confirmed"

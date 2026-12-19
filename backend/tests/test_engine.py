@@ -91,6 +91,7 @@ def test_conflicting_budgets_remain_unresolved():
     assert r["counts"]["unclear"] > 0
     assert any("Conflicting budgets" in f["title"] for f in labels(r, "unclear"))
     assert next(x for x in r["brief"] if x["key"] == "budget")["status"] == "tbc"
+    assert not any("without an amount" in f["title"] for f in labels(r, "unclear"))
 
 
 def test_excluded_deliverable_is_not_counted_as_included():
@@ -103,12 +104,14 @@ def test_conflicting_deadlines_remain_unresolved():
     r = analyze("Build a website by May 12 and deliver by June 8.", RULES)
     assert any("Conflicting deadlines" in f["title"] for f in labels(r, "unclear"))
     assert next(x for x in r["brief"] if x["key"] == "deadline")["status"] == "tbc"
+    assert not any(f["title"] == "Deadline" for f in labels(r, "missing"))
 
 
 def test_simple_project_with_many_features_triggers_scope_question():
     r = analyze("Build a simple website with login, payment, search, and booking.", RULES)
     assert any("simplicity" in f["title"].lower() for f in labels(r, "unclear"))
     assert next(x for x in r["brief"] if x["key"] == "features")["status"] == "tbc"
+    assert not any(f["title"].startswith("Vague wording") and f["quote"].lower() == "simple" for f in labels(r, "unclear"))
 
 
 def test_hedged_deliverable_is_unclear():
